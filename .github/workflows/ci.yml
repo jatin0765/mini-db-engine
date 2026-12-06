@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  engine:
+    name: Java ${{ matrix.java }} · build, self-tests, kill -9 crash matrix
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ["17", "21"]
+    defaults:
+      run:
+        working-directory: java-engine
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+
+      - name: Compile (no dependencies, plain javac)
+        run: |
+          mkdir -p out results data
+          javac -d out $(find src/main/java -name '*.java')
+
+      - name: Component tests (33)
+        run: java -cp out com.jatinprakash.minidb.verify.SelfTests
+
+      - name: Crash-point matrix with real kill -9 (+ crash during recovery)
+        run: java -cp out com.jatinprakash.minidb.crashtest.CrashTestHarness matrix
+
+      - name: Random kill -9 stress (30 trials)
+        run: java -cp out com.jatinprakash.minidb.crashtest.CrashTestHarness stress 30
+
+      - name: Upload generated reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-java-${{ matrix.java }}
+          path: java-engine/results/
+
+  web:
+    name: Frontend · syntax check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check every script parses
+        run: for f in web/*.js; do node --check "$f"; done

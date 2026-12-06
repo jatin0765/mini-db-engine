@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mini DB Engine - crash-resistant storage</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="boot">
+  <div id="bootLines"></div>
+  <button id="btnSkipBoot">SKIP [ESC]</button>
+</div>
+
+<div id="glitchFlash"></div>
+
+<div id="wizard" class="hidden">
+  <div class="wizard-box">
+    <div class="wizard-head">
+      <div class="eyebrow">// SYSTEM CONFIGURATION REQUIRED</div>
+      <h1>Configure the crash before you start</h1>
+    </div>
+    <div class="wizard-steps">
+      <div class="ws" data-ws="1"></div><div class="ws" data-ws="2"></div><div class="ws" data-ws="3"></div>
+    </div>
+    <div class="wizard-body" id="wizardBody"></div>
+    <div class="wizard-foot">
+      <button class="btn ghost small" id="wzBack">&larr; back</button>
+      <div class="row">
+        <button class="btn small" id="wzSkip">skip, use defaults</button>
+        <button class="btn primary" id="wzNext">Continue &rarr;</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="cmdk" class="hidden">
+  <div class="cmdk-box">
+    <input id="cmdkInput" type="text" placeholder="Type a command… (write, crash, verify, reset, tab name)" autocomplete="off" spellcheck="false">
+    <div class="cmdk-list" id="cmdkList"></div>
+    <div class="cmdk-hint">&uarr;&darr; navigate &middot; &crarr; run &middot; esc close</div>
+  </div>
+</div>
+
+<div id="hudControls">
+  <button id="btnSound" title="Toggle sound">&#9834;</button>
+  <button id="btnCmdk" title="Command palette (Ctrl+K)">&#8984;K</button>
+</div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">DB</div>
+    <div>
+      <h1>Mini DB Engine</h1>
+      <small>WAL &middot; CRC32 &middot; Copy-on-Write &middot; Crash Recovery &mdash; by Jatin Prakash</small>
+    </div>
+  </div>
+  <div class="dev-lights" title="system indicators"><span></span><span></span><span></span><span></span></div>
+  <div class="spacer"></div>
+  <label class="engine-pick" for="engineMode">Engine
+    <select id="engineMode">
+      <option value="browser">Browser engine (JavaScript - works right here)</option>
+      <option value="java">Java engine (real files + real kill -9)</option>
+    </select>
+  </label>
+  <span id="conn" class="pill offline"><span class="dot"></span><span id="connText">connecting&hellip;</span></span>
+  <button class="btn small ghost" id="btnReset" title="Delete the demo database and start empty">Reset database</button>
+</header>
+
+<div id="hud">
+  <span>writes/s <b class="hv" id="hudWrites">0</b></span><span class="sep">|</span>
+  <span>commits <b class="hv" id="hudCommits">0</b></span><span class="sep">|</span>
+  <span>pages verified <b class="hv" id="hudVerified">0</b></span><span class="sep">|</span>
+  <span>crc failures <b class="hv r" id="hudCrc">0</b></span><span class="sep">|</span>
+  <span>uptime <b class="hv" id="hudUptime">00:00:00</b></span>
+  <span class="spacer"></span>
+  <canvas id="pulseLine" width="220" height="24" title="live commit activity"></canvas>
+</div>
+
+<nav class="pagenav" id="pagenav">
+  <button data-page="write" class="active"><b>01</b> Write &amp; commit</button>
+  <div class="pagenav-arrow">&rarr;</div>
+  <button data-page="recovery"><b>02</b> Recovery story</button>
+  <div class="pagenav-arrow">&rarr;</div>
+  <button data-page="dashboard"><b>03</b> Dashboard &amp; output</button>
+</nav>
+
+<div id="offline" class="offline hidden">
+  <h2>The Java backend is not running</h2>
+  <p>You picked the <b>Java engine</b>. A browser cannot run Java, so that engine has to be started separately
+    (folder <code>java-engine</code>: run <code>Main</code> and choose <code>11</code>, or <code>scripts/run-server.sh</code> / <code>scripts\run-server.bat</code>).</p>
+  <p><button class="btn primary" id="btnUseBrowser">Use the Browser engine instead (no setup)</button></p>
+  <p class="small muted">This page keeps retrying automatically. Backend address:
+    <input id="apiBase" type="text" style="width:260px;display:inline-block" spellcheck="false">
+    <button class="btn small" id="btnApi">Use</button></p>
+</div>
+
+<div class="modebar" id="modeNote"></div>
+
+<main>
+
+  <!-- ============================ PAGE 1: WRITE / INPUT ============================ -->
+  <section id="page-write" class="app-page active">
+    <div class="page-head">
+      <div class="eyebrow">// STAGE 01 &mdash; INPUT</div>
+      <h1>Write data, then arm a crash</h1>
+      <p class="sub">Everything here is input only. Results, page state, WAL and reports live on the Dashboard.</p>
+    </div>
+    <div class="cols-2">
+      <div class="card">
+        <h2>Write a page</h2>
+        <p class="sub">One page = one auto-committed transaction (WAL &rarr; copy-on-write &rarr; CRC32).</p>
+        <div class="row">
+          <div style="width:90px"><label for="wPage">Page id</label><input id="wPage" type="number" min="0" max="63" value="0" style="width:100%"></div>
+        </div>
+        <label for="wText">Content</label>
+        <textarea id="wText" placeholder="e.g. balance=100">balance=100</textarea>
+        <div class="row" style="margin-top:10px"><button class="btn primary" id="btnWrite">Write page</button></div>
+      </div>
+
+      <div class="card">
+        <h2>Transaction <span class="badge purple">all-or-nothing</span></h2>
+        <p class="sub">Several pages in ONE transaction. Optionally kill the writer with a real <code>kill -9</code> in the middle.</p>
+        <div id="txRows"></div>
+        <button class="btn small" id="btnAddRow">+ add page</button>
+        <label for="crashSel">Crash the writer at:</label>
+        <select id="crashSel"></select>
+        <div class="browser-only">
+          <label for="crashKind">What kind of crash?</label>
+          <select id="crashKind">
+            <option value="process">Process killed (kill -9) - OS cache survives</option>
+            <option value="power">Power loss - unsynced writes lost, reordered or torn</option>
+          </select>
+        </div>
+        <div class="crash-hint" id="crashHint">No crash: the transaction commits normally.</div>
+        <button class="btn primary" id="btnTx">Commit transaction</button>
+        <div class="presets">
+          <div class="muted small">One-click demos:</div>
+          <button class="btn small" data-preset="durable">1 &middot; Crash AFTER the commit is durable &rarr; data survives</button>
+          <button class="btn small" data-preset="early">2 &middot; Crash BEFORE the commit record &rarr; update vanishes</button>
+          <button class="btn small" data-preset="torn">3 &middot; Torn page write &rarr; repaired from the log</button>
+        </div>
+      </div>
+    </div>
+    <div class="row" style="justify-content:center;margin-top:22px">
+      <button class="btn primary" id="btnGoDashboard">View results on Dashboard &rarr;</button>
+    </div>
+  </section>
+
+  <!-- ============================ PAGE 2: RECOVERY STORY ============================ -->
+  <section id="page-recovery" class="app-page">
+    <div class="page-head">
+      <div class="row between wrap">
+        <div>
+          <div class="eyebrow">// STAGE 02 &mdash; RECOVERY</div>
+          <h1>Recovery story</h1>
+          <p class="sub">What happened to your data after the crash, step by step, in plain words.</p>
+        </div>
+        <button class="btn ghost small" id="btnRsBack">&larr; Back to Write</button>
+      </div>
+    </div>
+    <div id="rsRoot"></div>
+  </section>
+
+  <!-- ============================ PAGE 3: DASHBOARD / OUTPUT ============================ -->
+  <section id="page-dashboard" class="app-page">
+    <div class="page-head">
+      <div class="row between wrap">
+        <div>
+          <div class="eyebrow">// STAGE 03 &mdash; OUTPUT</div>
+          <h1>Dashboard</h1>
+        </div>
+        <button class="btn ghost small" id="btnGoWrite">&larr; Back to Write</button>
+      </div>
+    </div>
+
+    <nav class="tabs" id="tabs">
+      <button data-tab="control" class="active">Command Center</button>
+      <button data-tab="db">Database</button>
+      <button data-tab="wal">Write-Ahead Log</button>
+      <button data-tab="lab">Crash Lab</button>
+      <button data-tab="reports">Reports</button>
+      <button data-tab="how">How it works</button>
+    </nav>
+
+    <!-- ============================ DATABASE ============================ -->
+    <section id="tab-control" class="tab active">
+      <div class="control-hero">
+        <div>
+          <div class="eyebrow">// STORAGE CONTROL CENTER</div>
+          <h2>Crash → Recover → Verify</h2>
+          <p class="sub">A live visual cockpit for WAL durability, page integrity, copy-on-write and crash recovery.</p>
+        </div>
+        <div class="hero-status"><span class="live-dot"></span><b id="ccStatus">ENGINE ONLINE</b><small id="ccMode">BROWSER ENGINE</small></div>
+      </div>
+
+      <div class="card" id="ccLast"></div>
+
+      <div class="cc-metrics" id="ccMetrics">
+        <div class="cc-metric"><span>WAL</span><b>ACTIVE</b><small>append → fsync</small></div>
+        <div class="cc-metric"><span>CRC32</span><b>VERIFIED</b><small>page integrity</small></div>
+        <div class="cc-metric"><span>CoW</span><b>ACTIVE</b><small>spare-slot writes</small></div>
+        <div class="cc-metric"><span>RECOVERY</span><b>READY</b><small>idempotent replay</small></div>
+      </div>
+
+      <div class="cc-grid">
+        <div class="card cc-pipeline">
+          <div class="row between"><h2>Storage pipeline</h2><span class="badge cyan">LIVE</span></div>
+          <div class="pipeline" id="ccPipeline">
+            <button class="pipe-node" data-stage="tx"><b>01</b><strong>TRANSACTION</strong><small>put / update</small></button><i>→</i>
+            <button class="pipe-node purple" data-stage="wal"><b>02</b><strong>WAL</strong><small>append + fsync</small></button><i>→</i>
+            <button class="pipe-node green" data-stage="cow"><b>03</b><strong>PAGE</strong><small>copy-on-write</small></button><i>→</i>
+            <button class="pipe-node amber" data-stage="crc"><b>04</b><strong>CRC32</strong><small>verify checksum</small></button><i>→</i>
+            <button class="pipe-node blue" data-stage="disk"><b>05</b><strong>DISK</strong><small>durable state</small></button>
+          </div>
+          <div class="pipeline-detail" id="ccPipelineDetail">Select a stage to inspect what the engine is doing.</div>
+        </div>
+
+        <div class="card cc-recovery">
+          <div class="row between"><h2>Recovery monitor</h2><span class="badge green" id="ccRecoveryBadge">READY</span></div>
+          <div class="recovery-ring" id="ccRecoveryRing"><span id="ccRecoveryPct">100%</span><small>consistent</small></div>
+          <div class="recovery-steps" id="ccRecoverySteps"><span class="done">✓ WAL scanned</span><span class="done">✓ commits classified</span><span>○ pages replayed</span><span>○ checkpoint</span></div>
+        </div>
+      </div>
+
+      <div class="cc-grid two">
+        <div class="card">
+          <div class="row between"><h2>Experiment mode</h2><span class="badge red">FAULT INJECTION</span></div>
+          <p class="sub">Pick a failure point and watch the expected recovery path.</p>
+          <select id="ccExperiment"></select>
+          <button class="btn danger" id="ccRunExperiment">⚡ Run experiment</button>
+          <div class="experiment-console" id="ccExperimentConsole"><span class="muted">Awaiting experiment…</span></div>
+        </div>
+
+        <div class="card">
+          <div class="row between"><h2>Page inspector</h2><span class="badge blue">CRC32</span></div>
+          <div class="row">
+            <select id="ccPageSelect"></select><button class="btn small" id="ccInspect">Inspect</button><button class="btn small" id="ccVerifyPage">Verify</button>
+          </div>
+          <pre class="hex-view" id="ccPageInspector">Select a page to inspect its logical/physical state.</pre>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row between wrap"><h2>WAL event timeline</h2><button class="btn small" id="ccReplayTimeline">▶ Replay commit</button></div>
+        <div class="wal-timeline" id="ccWalTimeline">
+          <div><b>T+00ms</b><span>BEGIN</span></div><div><b>T+02ms</b><span>WAL APPEND</span></div><div><b>T+04ms</b><span>FSYNC ✓</span></div><div><b>T+06ms</b><span>PAGE APPLY</span></div><div><b>T+08ms</b><span>CRC32 ✓</span></div><div><b>T+10ms</b><span>COMMIT</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row between"><h2>Benchmark observatory</h2><span class="muted small">measured Java engine results</span></div>
+        <div class="bench-grid" id="ccBench"></div>
+      </div>
+    </section>
+
+    <section id="tab-db" class="tab">
+      <div class="cols">
+
+        <div class="stack">
+          <div class="card">
+            <h2>System integrity</h2>
+            <div class="gauge-wrap">
+              <svg viewBox="0 0 120 120" class="gauge">
+                <circle cx="60" cy="60" r="52" class="gauge-track"/>
+                <circle cx="60" cy="60" r="52" class="gauge-fill" id="gaugeFill"/>
+              </svg>
+              <div class="gauge-label"><b id="gaugeVal">100%</b><span>intact</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row between">
+            <h2>Pages on disk</h2>
+            <div class="row">
+              <span class="muted small" id="pagesInfo"></span>
+              <button class="btn small" id="btnVerify">Verify all pages</button>
+            </div>
+          </div>
+          <p class="sub">Every logical page has two physical slots. A write goes into the spare slot; the old copy is never overwritten.</p>
+          <div id="pages" class="pages-grid"></div>
+        </div>
+
+        <div class="stack">
+          <div class="card">
+            <h2>Engine statistics</h2>
+            <div class="stat-grid" id="stats"></div>
+          </div>
+          <div class="card">
+            <h2>Recovery at last start</h2>
+            <p class="sub">Runs automatically every time the engine opens.</p>
+            <div id="recovery"></div>
+          </div>
+          <div class="card">
+            <h2>Activity</h2>
+            <div class="log" id="log"><div class="muted small">Nothing yet.</div></div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ============================ WAL ============================ -->
+    <section id="tab-wal" class="tab">
+      <div class="card">
+        <div class="row between wrap">
+          <h2>Write-Ahead Log</h2>
+          <div class="row">
+            <label class="row" style="margin:0"><input type="checkbox" id="walAuto" checked> auto-refresh</label>
+            <button class="btn small" id="btnCheckpoint">Checkpoint (empty the log)</button>
+          </div>
+        </div>
+        <p class="sub">Log first, data second: every commit is appended here and fsync'ed <b>before</b> the data file is touched. After a crash,
+          transactions with a COMMIT record are replayed; the rest are ignored. Every 16 commits the log is emptied and gets a new generation.</p>
+        <div class="stat-grid" id="walStats" style="grid-template-columns:repeat(4,1fr);margin-bottom:12px"></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>LSN</th><th>Type</th><th>Tx</th><th>Page</th><th>Bytes</th><th>Data</th></tr></thead>
+            <tbody id="walRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================ CRASH LAB ============================ -->
+    <section id="tab-lab" class="tab">
+      <div class="card" style="margin-bottom:16px">
+        <div class="row between wrap">
+          <h2>Crash one scenario, compare two stores</h2>
+          <span class="threat-badge" id="threatBadge">THREAT LEVEL: NOMINAL</span>
+        </div>
+        <p class="sub">Four pages hold generation 1 (<span class="badge blue">old</span>). One transaction rewrites all four to generation 2 (<span class="badge green">new</span>).
+          A real child JVM is killed with <code>kill -9</code> at the chosen point, restarted, and the pages are read back.</p>
+        <div class="row wrap">
+          <div style="flex:2;min-width:260px"><label for="labPoint">Crash scenario</label><select id="labPoint"></select></div>
+          <div style="flex:1;min-width:150px"><label for="labLeft">Left store</label><select id="labLeft"></select></div>
+          <div style="flex:1;min-width:150px"><label for="labRight">Right store</label><select id="labRight"></select></div>
+          <div style="flex:1;min-width:190px" class="browser-only"><label for="labKind">Crash type</label>
+            <select id="labKind"><option value="process">Process killed (kill -9)</option><option value="power">Power loss (unsynced writes lost/torn)</option></select></div>
+          <div style="align-self:flex-end"><button class="btn danger" id="btnLab">Crash both</button></div>
+        </div>
+        <div class="crash-hint" id="labHint"></div>
+        <div class="versus" id="labResult"></div>
+      </div>
+
+      <div class="card browser-only" style="margin-bottom:16px">
+        <div class="row between wrap">
+          <h2>Random crash stress</h2>
+          <div class="row wrap">
+            <input id="stressTrials" type="number" min="10" max="2000" value="200" title="trials per store" style="width:90px">
+            <select id="stressKind" style="width:auto"><option value="process">process kill</option><option value="power">power loss</option><option value="mixed">mixed</option></select>
+            <button class="btn danger" id="btnStress">Run random crashes</button>
+          </div>
+        </div>
+        <p class="sub">Each trial commits generation after generation and dies at a <b>random</b> step (torn writes included), restarts, and checks that
+          (a) all pages are consistent and (b) every commit that had returned is still there. Under <b>power loss</b> the simulated disk keeps only what was
+          fsync'ed and may drop, reorder or tear the rest.</p>
+        <div class="table-wrap" style="max-height:none"><table class="matrix" id="stressTable"></table></div>
+        <div class="muted small" id="stressNote"></div>
+      </div>
+
+      <div class="card">
+        <div class="row between wrap">
+          <h2>The full matrix</h2>
+          <div class="row"><button class="btn primary" id="btnMatrix">Run all scenarios</button><button class="btn" id="btnMatrixStop" disabled>Stop</button></div>
+        </div>
+        <p class="sub">Every crash point &times; every store, live. <b>PLAIN</b> = unprotected file; <b>CRC_ONLY</b> = checksums; <b>COW_ONLY</b> = copy-on-write;
+          <b>WAL_ONLY</b> = log + in-place writes; <b>FULL</b> = everything. Takes about 30&ndash;60 seconds.</p>
+        <div class="progress"><div id="matrixBar"></div></div>
+        <div class="muted small" id="matrixSummary"></div>
+        <div class="table-wrap" style="max-height:none"><table class="matrix" id="matrix"></table></div>
+      </div>
+    </section>
+
+    <!-- ============================ REPORTS ============================ -->
+    <section id="tab-reports" class="tab">
+      <div class="grid-2" style="grid-template-columns:1fr">
+        <div class="card md" id="repCrash"></div>
+        <div class="card md" id="repBench"></div>
+        <div class="card"><h2>Component tests</h2><pre id="repTests"></pre></div>
+      </div>
+      <p class="muted small">These reports were measured with the <b>real Java engine</b> (folder <code>java-engine</code>: <code>scripts/run-crash-tests.sh</code>, <code>run-benchmark.sh</code>, <code>run-tests.sh</code>).</p>
+    </section>
+
+    <!-- ============================ HOW IT WORKS ============================ -->
+    <section id="tab-how" class="tab">
+      <div class="card md">
+        <h2>Architecture</h2>
+        <div class="flow">
+          <div class="node blue"><b>Application</b><span>put / get / transaction</span></div><div class="arrow">&rarr;</div>
+          <div class="node blue"><b>Storage Engine API</b><span>StorageEngine, Transaction</span></div><div class="arrow">&rarr;</div>
+          <div class="node purple"><b>Write-Ahead Log</b><span>log first, fsync</span></div><div class="arrow">&rarr;</div>
+          <div class="node green"><b>Copy-on-Write</b><span>new copy in spare slot</span></div><div class="arrow">&rarr;</div>
+          <div class="node amber"><b>Page Manager + CRC32</b><span>verify every read</span></div><div class="arrow">&rarr;</div>
+          <div class="node"><b>Data file</b><span>2 slots per page</span></div>
+        </div>
+        <div class="flow">
+          <div class="node red" style="border-color:rgba(248,81,73,.6)"><b>Crash / restart</b><span>process killed</span></div><div class="arrow">&rarr;</div>
+          <div class="node purple"><b>Recovery Manager</b><span>reads the log</span></div><div class="arrow">&rarr;</div>
+          <div class="node purple"><b>Replay committed changes</b><span>skip incomplete ones</span></div><div class="arrow">&rarr;</div>
+          <div class="node green"><b>Consistent state</b><span>all-or-nothing</span></div>
+        </div>
+
+        <h2>The commit path &mdash; and where the Crash Lab kills it</h2>
+        <ul class="timeline" id="howTimeline"></ul>
+
+        <div class="grid-2">
+          <div>
+            <h3>What each mechanism gives you</h3>
+            <table>
+              <tr><td><span class="badge amber">CRC32</span></td><td>Damage is <b>detected</b> instead of silently accepted.</td></tr>
+              <tr><td><span class="badge green">Copy-on-Write</span></td><td>A page is never half-updated; the old version stays readable.</td></tr>
+              <tr><td><span class="badge purple">WAL</span></td><td>A multi-page transaction is <b>atomic</b> and torn pages can be repaired.</td></tr>
+              <tr><td><span class="badge blue">Recovery</span></td><td>Puts everything back in order on every start, even if recovery itself is killed.</td></tr>
+            </table>
+          </div>
+          <div>
+            <h3>Try this</h3>
+            <ol>
+              <li>Write page &rarr; click demo <b>1</b>. The writer is killed <i>after</i> the commit is durable; the data is still there after restart.</li>
+              <li>Click demo <b>2</b>. Killed <i>before</i> the commit record: the update vanishes completely &mdash; never half of it.</li>
+              <li>On a page press <b>Flip a bit</b>, then <b>Read</b>: the checksum catches it.</li>
+              <li>Press <b>Torn write</b>: garbage lands in the spare slot, but the current copy stays valid.</li>
+              <li>Crash Lab &rarr; run <b>DATA_TORN_PAGE_WRITE</b> on PLAIN vs FULL: the plain file silently keeps a torn page.</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </section>
+
+</main>
+
+<div id="modal" class="modal hidden"><div class="modal-box" id="modalBox"></div></div>
+<div id="toast"></div>
+<div id="breach" class="hidden">
+  <div class="breach-box">
+    <div class="breach-glyph">&#9888;</div>
+    <div class="breach-title" id="breachTitle">SIGKILL RECEIVED</div>
+    <div class="breach-lines" id="breachLines"></div>
+  </div>
+</div>
+<canvas id="matrixRain"></canvas>
+<canvas id="particles"></canvas>
+<footer>Mini DB Engine &middot; built by Jatin Prakash &middot; the Browser engine is the same algorithm in JavaScript on a simulated disk; the Java engine (folder java-engine) uses real files and real kill -9.</footer>
+
+<script src="engine.js"></script>
+<script src="lab.js"></script>
+<script src="browser-api.js"></script>
+<script src="results-data.js"></script>
+<script src="app.js"></script>
+<script src="recovery-story.js"></script>
+<script src="cyberpunk-ui.js"></script>
+</body>
+</html>

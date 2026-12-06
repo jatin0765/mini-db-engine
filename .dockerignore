@@ -1,0 +1,9 @@
+**/out/
+**/target/
+**/data/*
+.git
+.github
+docs/screenshots
+web
+*.md
+!java-engine/results/*.md

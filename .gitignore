@@ -1,0 +1,20 @@
+# Build output
+java-engine/out/
+java-engine/target/
+*.class
+*.jar
+
+# Databases created by demos / tests
+java-engine/data/*
+!java-engine/data/.gitkeep
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local env files
+.env
+.env.*

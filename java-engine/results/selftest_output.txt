@@ -1,0 +1,35 @@
+PASS  M1 page write/read round trip
+PASS  M1 reading a page that was never written -> PageNotFoundException
+PASS  M1 oversize data rejected
+PASS  M2 flipped bit is detected on read
+PASS  M2 short/torn page reported as corruption (no BufferUnderflowException)
+PASS  M2 misdirected page (right data, wrong place) is detected
+PASS  M2 corrupt newest copy falls back to older intact copy and counts it
+PASS  M3 WAL append / read back
+PASS  M3 WAL torn tail is ignored
+PASS  M3 WAL record with bad CRC stops the scan
+PASS  M3 WAL reset keeps LSNs increasing
+PASS  M3 records of an older log generation are ignored
+PASS  M3 checkpoint bumps the log generation
+PASS  M3 damaged WAL header is refused, not silently reinterpreted
+PASS  M4 committed WAL records are redone
+PASS  M4 transaction without COMMIT is discarded
+PASS  M4 torn page slot is repaired from the WAL
+PASS  M4 recovery is idempotent (second run does nothing)
+PASS  M4 stale WAL record does not overwrite newer page
+PASS  M4 half-written WAL record at the tail is dropped and log stays usable
+PASS  M5 updates alternate between the two slots
+PASS  M5 torn new copy leaves the old version readable
+PASS  M5 next update repairs a torn slot
+PASS  ENGINE write, close, reopen
+PASS  ENGINE multi-page transaction commits atomically
+PASS  ENGINE aborted transaction leaves no trace
+PASS  ENGINE same page twice in one tx: last write wins
+PASS  ENGINE checkpoint empties the WAL
+PASS  ENGINE second open of the same database is refused (single writer)
+PASS  ENGINE simulated crash (no checkpoint) then reopen keeps data
+PASS  ENGINE CRC_ONLY mode detects but cannot repair a torn page
+PASS  ENGINE directory fsync helper is safe to call
+PASS  ENGINE WAL snapshot shows the records of committed transactions
+
+Result: 33 passed, 0 failed
